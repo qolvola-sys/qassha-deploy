@@ -33,7 +33,7 @@ export function timeAgo(timestamp) {
 }
 
 export const QUALITIES = [
-  { key: 'audio', label: 'MP3', hint: 'صوت فقط', video: false },
+  { key: 'audio', label: 'صوت', hint: 'M4A — أسرع تنزيل', video: false },
   { key: 'best', label: 'أفضل جودة', hint: 'أعلى دقة متاحة', video: true },
   { key: '2160', label: '4K', hint: '2160p', video: true },
   { key: '1440', label: '2K', hint: '1440p', video: true },

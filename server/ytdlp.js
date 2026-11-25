@@ -211,7 +211,8 @@ export function probe(url) {
 export const QUALITY_KEYS = new Set(['audio', 'best', '2160', '1440', '1080', '720', '480', '360', '240']);
 
 function formatSelector(quality) {
-  if (quality === 'audio') return 'bestaudio/best';
+  // نفضّل AAC المضغوط أصلًا حتى يُنسخ الصوت بلا إعادة ترميز (أسرع بكثير)
+  if (quality === 'audio') return 'bestaudio[ext=m4a]/bestaudio/best';
   if (quality === 'best') return 'bv*+ba/b';
   const height = Number(quality) || 720;
   return `bv*[height<=${height}]+ba/b[height<=${height}]/b`;
@@ -247,14 +248,16 @@ export function buildDownloadArgs(job, template) {
   ];
 
   if (job.quality === 'audio') {
-    args.push('-x', '--audio-format', 'mp3', '--audio-quality', '0');
+    // m4a بدل mp3: يوتيوب يقدّم AAC أصلًا، فينسخ yt-dlp الصوت كما هو (بدون ffmpeg encode).
+    // إعادة الترميز إلى MP3 كانت تستهلك المعالج كاملًا وتُبطئ التنزيل أكثر من التنزيل نفسه.
+    args.push('-x', '--audio-format', 'm4a', '--audio-quality', '0');
   } else {
     args.push('--merge-output-format', 'mp4');
   }
 
   if (job.trimStart != null && job.trimEnd != null && job.trimEnd > job.trimStart) {
+    // القص عند أقرب keyframe بدل --force-keyframes-at-cuts الذي يعيد ترميز المقطع كاملًا
     args.push('--download-sections', `*${hms(job.trimStart)}-${hms(job.trimEnd)}`);
-    if (job.quality !== 'audio') args.push('--force-keyframes-at-cuts');
   }
 
   if (FFMPEG_DIR) args.push('--ffmpeg-location', FFMPEG_DIR);

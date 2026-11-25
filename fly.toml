@@ -9,7 +9,7 @@ primary_region = "fra"
   NODE_ENV = "production"
   QASSHA_DATA = "/data"
   MAX_CONCURRENT = "2"
-  DOWNLOAD_FRAGMENTS = "6"
+  DOWNLOAD_FRAGMENTS = "10"
   MAX_CLIP_SECONDS = "1800"
 
 [mounts]

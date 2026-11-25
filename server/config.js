@@ -30,12 +30,12 @@ export const limits = {
   maxFileMb: Number(process.env.MAX_FILE_MB) || 400,
   retentionMinutes: mediaTtlMinutes,
   jobTimeoutMs: Number(process.env.JOB_TIMEOUT_MS) || 30 * 60 * 1000,
-  downloadFragments: Math.max(1, Math.min(16, Number(process.env.DOWNLOAD_FRAGMENTS) || 6)),
+  downloadFragments: Math.max(1, Math.min(24, Number(process.env.DOWNLOAD_FRAGMENTS) || 10)),
 };
 
 export const appInfo = {
   name: 'qassha',
-  version: '1.2.1',
+  version: '1.3.0',
   authRequired: Boolean(process.env.APP_PASSWORD),
   retentionMinutes: mediaTtlMinutes,
 };

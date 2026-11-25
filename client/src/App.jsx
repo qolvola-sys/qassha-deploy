@@ -29,7 +29,7 @@ const isIOSDevice = () =>
     (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
 
 function deviceFileName(song) {
-  const ext = song.ext || (song.kind === 'video' ? 'mp4' : 'mp3');
+  const ext = song.ext || (song.kind === 'video' ? 'mp4' : 'm4a');
   const base = `${song.title || 'مقطع'} — ${song.artist || 'YouTube'}`
     .replace(/[\\/:*?"<>|\r\n]+/g, ' ')
     .replace(/\s+/g, ' ')

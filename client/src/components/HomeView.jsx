@@ -70,7 +70,7 @@ export default function HomeView({ limits, onCompose, onSearch, notify }) {
         </form>
 
         <p className="hint">
-          روابط YouTube فقط · حتى 4K · MP3 أو MP4
+          روابط YouTube فقط · حتى 4K · صوت أو فيديو
           {limits?.maxClipSeconds ? ` · حتى ${Math.round(limits.maxClipSeconds / 60)} دقيقة للمقطع` : ''}
         </p>
       </section>
