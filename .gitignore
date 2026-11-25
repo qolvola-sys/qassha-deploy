@@ -1,0 +1,10 @@
+node_modules/
+dist/
+data/
+.env
+*.log
+.deploy-cache/
+
+deploy/oracle/qassha_ed25519
+deploy/oracle/.Caddyfile
+deploy/oracle/.health.json

@@ -1,0 +1,14 @@
+# يتم استبدال __HOST__ تلقائيًا بعنوان الجهاز (qassha.<IP>.sslip.io)
+# Caddy يصدر شهادة TLS مجانية تلقائيًا ويحوّل http إلى https.
+__HOST__ {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:8080 {
+		transport http {
+			read_timeout 30m
+			write_timeout 30m
+		}
+	}
+	request_body {
+		max_size 100MB
+	}
+}

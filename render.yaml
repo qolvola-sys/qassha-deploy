@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: qassha
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: free
+    region: frankfurt
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: PORT
+        value: 8080
+      - key: NODE_ENV
+        value: production
+      # الخطة المجانية في Render لا تدعم أقراصًا دائمة، لذا نستخدم مجلدًا مؤقتًا
+      - key: QASSHA_DATA
+        value: /tmp/qassha
+      # 0.1 CPU فقط في الخطة المجانية، لذا تنزيل واحد في الوقت نفسه
+      - key: MAX_CONCURRENT
+        value: 1
+      - key: DOWNLOAD_FRAGMENTS
+        value: 4
+      - key: APP_PASSWORD
+        sync: false

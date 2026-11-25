@@ -1,0 +1,16 @@
+#cloud-config
+# اختياري: الصقه في «Show advanced options ← Management ← Cloud-init script» عند إنشاء الجهاز
+# لتجهيز Docker وفتح المنافذ في أول إقلاع (يسرّع النشر). السكربت provision.sh يفعله أيضًا لو لم تلصقه.
+package_update: true
+packages:
+  - docker.io
+  - iptables-persistent
+runcmd:
+  - systemctl enable --now docker
+  - usermod -aG docker ubuntu
+  - iptables -C INPUT -p tcp --dport 80 -j ACCEPT 2>/dev/null || iptables -I INPUT 5 -p tcp --dport 80 -j ACCEPT
+  - iptables -C INPUT -p tcp --dport 443 -j ACCEPT 2>/dev/null || iptables -I INPUT 5 -p tcp --dport 443 -j ACCEPT
+  - iptables -C INPUT -p udp --dport 443 -j ACCEPT 2>/dev/null || iptables -I INPUT 5 -p udp --dport 443 -j ACCEPT
+  - netfilter-persistent save || true
+  - docker pull caddy:2
+  - touch /home/ubuntu/cloud-init-done

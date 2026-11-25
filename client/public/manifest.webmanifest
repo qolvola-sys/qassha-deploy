@@ -1,0 +1,46 @@
+{
+  "name": "قصّها — قص وتنزيل مقاطع يوتيوب",
+  "short_name": "قصّها",
+  "description": "قص مقاطع YouTube بدقة الثانية ونزّلها بجودة تختارها — صوت أو فيديو حتى 4K.",
+  "lang": "ar",
+  "dir": "rtl",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "portrait-primary",
+  "background_color": "#06090f",
+  "theme_color": "#06090f",
+  "categories": ["utilities", "entertainment", "multimedia"],
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "بحث",
+      "url": "/?view=search"
+    },
+    {
+      "name": "مكتبتي",
+      "url": "/?view=library"
+    }
+  ]
+}

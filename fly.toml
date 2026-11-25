@@ -1,0 +1,36 @@
+app = "qassha-clip"
+primary_region = "fra"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  PORT = "8080"
+  NODE_ENV = "production"
+  QASSHA_DATA = "/data"
+  MAX_CONCURRENT = "2"
+  DOWNLOAD_FRAGMENTS = "6"
+  MAX_CLIP_SECONDS = "1800"
+
+[mounts]
+  source = "qassha_data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = false
+  auto_start_machines = true
+  min_machines_running = 1
+
+[[http_service.checks]]
+  interval = "30s"
+  timeout = "5s"
+  grace_period = "25s"
+  method = "GET"
+  path = "/api/health"
+
+[[vm]]
+  memory = "512mb"
+  cpu_kind = "shared"
+  cpus = 1
