@@ -1,5 +1,5 @@
 /* قصّها — service worker: قشرة التطبيق فقط، ولا يتدخل في /api */
-const VERSION = 'qassha-shell-v3';
+const VERSION = 'qassha-shell-v4';
 const SHELL = ['/', '/icon.svg', '/manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {

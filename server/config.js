@@ -35,7 +35,7 @@ export const limits = {
 
 export const appInfo = {
   name: 'qassha',
-  version: '1.3.0',
+  version: '1.3.1',
   authRequired: Boolean(process.env.APP_PASSWORD),
   retentionMinutes: mediaTtlMinutes,
 };

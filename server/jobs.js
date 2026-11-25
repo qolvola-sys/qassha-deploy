@@ -4,7 +4,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { paths, limits, mediaTtlMinutes } from './config.js';
-import { YTDLP } from './bin.js';
+import { FFMPEG, YTDLP } from './bin.js';
 import { buildDownloadArgs, friendlyError, isYoutubeUrl, QUALITY_KEYS, youtubeId, proxiedThumb } from './ytdlp.js';
 import * as library from './library.js';
 
@@ -342,6 +342,75 @@ async function start(job) {
   });
 }
 
+function runFfmpeg(args, { timeout = 10 * 60 * 1000 } = {}) {
+  return new Promise((resolve, reject) => {
+    if (!FFMPEG) {
+      reject(new Error('ffmpeg غير مثبّت على الخادم'));
+      return;
+    }
+    const child = spawn(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-y', ...args], { windowsHide: true });
+    let stderr = '';
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      try {
+        child.kill('SIGKILL');
+      } catch {}
+      reject(new Error('انتهت مهلة تحويل الملف'));
+    }, timeout);
+    child.stderr.on('data', (chunk) => {
+      stderr = (stderr + chunk.toString()).slice(-4000);
+    });
+    child.on('error', (error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.on('close', (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (code === 0) resolve();
+      else reject(new Error(stderr.trim() || `ffmpeg exited with ${code}`));
+    });
+  });
+}
+
+/*
+ * يوتيوب يقدّم الفيديو غالبًا داخل webm (VP9/AV1)؛ لذلك لا يكفي --merge-output-format
+ * وحده: إن خرج الملف بغير صيغة mp4 نعيد صياغته داخل حاوية MP4.
+ * أولًا بنسخ المسارات كما هي (سريع جدًا وبلا فقدان جودة)، وإن رفضها ffmpeg
+ * نعيد الترميز إلى H.264 + AAC حتى يُفتح على كل الهواتف.
+ */
+async function ensureMp4(source, dir) {
+  const target = path.join(dir, 'output.mp4');
+  const common = ['-i', source, '-map', '0:v:0?', '-map', '0:a:0?', '-sn', '-dn', '-movflags', '+faststart'];
+  try {
+    await runFfmpeg([...common, '-c', 'copy', target]);
+    return target;
+  } catch {
+    await runFfmpeg([
+      ...common,
+      '-c:v',
+      'libx264',
+      '-preset',
+      'veryfast',
+      '-crf',
+      '21',
+      '-pix_fmt',
+      'yuv420p',
+      '-c:a',
+      'aac',
+      '-b:a',
+      '160k',
+      target,
+    ]);
+    return target;
+  }
+}
+
 async function finalize(job) {
   const owner = job.owner;
   const entries = await fsp.readdir(job.dir);
@@ -356,8 +425,21 @@ async function finalize(job) {
     }),
   );
   stats.sort((a, b) => b.size - a.size);
-  const chosen = stats[0];
-  const ext = path.extname(chosen.name).slice(1).toLowerCase() || 'mp4';
+  let chosen = stats[0];
+  let ext = path.extname(chosen.name).slice(1).toLowerCase() || 'mp4';
+
+  // الفيديو يُحفظ mp4 دائمًا — لا نسلّم المستخدم الملف الأصلي بصيغة webm/mkv.
+  if (job.kind === 'video' && ext !== 'mp4') {
+    try {
+      const converted = await ensureMp4(chosen.full, job.dir);
+      const stat = await fsp.stat(converted);
+      chosen = { name: path.basename(converted), full: converted, size: stat.size };
+      ext = 'mp4';
+    } catch (error) {
+      console.error(`[jobs] mp4 ${job.id.slice(0, 8)}: ${error.message}`);
+    }
+  }
+
   const target = path.join(paths.media, `${job.id}.${ext}`);
 
   await fsp.rename(chosen.full, target);

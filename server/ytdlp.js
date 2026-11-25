@@ -213,9 +213,11 @@ export const QUALITY_KEYS = new Set(['audio', 'best', '2160', '1440', '1080', '7
 function formatSelector(quality) {
   // نفضّل AAC المضغوط أصلًا حتى يُنسخ الصوت بلا إعادة ترميز (أسرع بكثير)
   if (quality === 'audio') return 'bestaudio[ext=m4a]/bestaudio/best';
-  if (quality === 'best') return 'bv*+ba/b';
+  // نفضّل بثًّا بصيغة MP4 (H.264 + AAC) حتى يخرج الملف mp4 مباشرة بلا أي تحويل،
+  // ثم نقع على أي بث آخر (webm/vp9) ونحوّله لاحقًا إلى mp4 عند الحاجة.
+  if (quality === 'best') return 'bv*[ext=mp4]+ba[ext=m4a]/bv*+ba/b';
   const height = Number(quality) || 720;
-  return `bv*[height<=${height}]+ba/b[height<=${height}]/b`;
+  return `bv*[height<=${height}][ext=mp4]+ba[ext=m4a]/bv*[height<=${height}]+ba/b[height<=${height}]/b`;
 }
 
 function hms(totalSeconds) {
