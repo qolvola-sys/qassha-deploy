@@ -388,15 +388,38 @@ function runFfmpeg(args, { timeout = 10 * 60 * 1000 } = {}) {
 }
 
 /*
+ * يقرأ ترميز المسارات من ffmpeg نفسه: يوتيوب يضع AV1/VP9 داخل mp4 أحيانًا،
+ * والآيفون لا يفكّها فتظهر الشاشة سوداء بلا صورة.
+ */
+function probeStreams(file) {
+  return new Promise((resolve) => {
+    if (!FFMPEG) return resolve({ video: '', audio: '' });
+    const child = spawn(FFMPEG, ['-hide_banner', '-i', file], { windowsHide: true });
+    let stderr = '';
+    child.stderr.on('data', (chunk) => {
+      stderr = (stderr + chunk.toString()).slice(-20000);
+    });
+    child.on('error', () => resolve({ video: '', audio: '' }));
+    child.on('close', () => {
+      const v = /Stream #\S+.*?: Video: ([a-zA-Z0-9_]+)/.exec(stderr);
+      const a = /Stream #\S+.*?: Audio: ([a-zA-Z0-9_]+)/.exec(stderr);
+      resolve({ video: (v?.[1] || '').toLowerCase(), audio: (a?.[1] || '').toLowerCase() });
+    });
+  });
+}
+
+/*
  * يوتيوب يقدّم الفيديو غالبًا داخل webm (VP9/AV1)؛ لذلك لا يكفي --merge-output-format
  * وحده: إن خرج الملف بغير صيغة mp4 نعيد صياغته داخل حاوية MP4.
  * أولًا بنسخ المسارات كما هي (سريع جدًا وبلا فقدان جودة)، وإن رفضها ffmpeg
  * نعيد الترميز إلى H.264 + AAC حتى يُفتح على كل الهواتف.
  */
-async function ensureMp4(source, dir) {
-  const target = path.join(dir, 'output.mp4');
+async function ensureMp4(source, dir, { transcode = false } = {}) {
+  // لا نستخدم output.mp4: yt-dlp يسمّي ملفه الناتج بهذا الاسم، فيرفض ffmpeg الكتابة فوق مدخله.
+  const target = path.join(dir, 'normalized.mp4');
   const common = ['-i', source, '-map', '0:v:0?', '-map', '0:a:0?', '-sn', '-dn', '-movflags', '+faststart'];
   try {
+    if (transcode) throw new Error('needs transcode');
     await runFfmpeg([...common, '-c', 'copy', target]);
     return target;
   } catch {
@@ -437,10 +460,15 @@ async function finalize(job) {
   let chosen = stats[0];
   let ext = path.extname(chosen.name).slice(1).toLowerCase() || 'mp4';
 
-  // الفيديو يُحفظ mp4 دائمًا — لا نسلّم المستخدم الملف الأصلي بصيغة webm/mkv.
-  if (job.kind === 'video' && ext !== 'mp4') {
+  // الفيديو يُسلَّم دائمًا MP4 بترميز H.264 + AAC مع faststart:
+  // AV1/VP9 لا يفتح على آيفون، وfaststart يجعل المعاينة والصور المصغّرة تظهر فورًا.
+  if (job.kind === 'video') {
     try {
-      const converted = await ensureMp4(chosen.full, job.dir);
+      const codecs = await probeStreams(chosen.full);
+      const transcode =
+        (codecs.video && !/^(h264|avc1)$/.test(codecs.video)) || (codecs.audio && !/^(aac|mp3)$/.test(codecs.audio));
+      if (transcode) job.stage = 'converting';
+      const converted = await ensureMp4(chosen.full, job.dir, { transcode });
       const stat = await fsp.stat(converted);
       chosen = { name: path.basename(converted), full: converted, size: stat.size };
       ext = 'mp4';
