@@ -8,6 +8,7 @@ import { FFMPEG, YTDLP } from './bin.js';
 import { isYoutubeUrl, probe, proxiedThumb, search } from './ytdlp.js';
 import * as jobs from './jobs.js';
 import * as library from './library.js';
+import { verify } from './links.js';
 
 const app = express();
 app.disable('x-powered-by');
@@ -243,10 +244,19 @@ app.post('/api/downloads/:id/retry', (req, res) => {
 
 /* ------------------------------------------------------------------- library */
 
+/* نضيف لكل مقطع روابطه الموقّعة حتى يعمل التنزيل حتى لو فُتح بلا كوكي. */
+function decorate(song) {
+  return {
+    ...song,
+    downloadUrl: song.expired ? null : jobs.downloadUrl(song.id),
+    streamUrl: song.expired ? null : jobs.streamUrl(song.id),
+  };
+}
+
 app.get('/api/library', (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.json({
-    songs: library.songs(req.uid),
+    songs: library.songs(req.uid).map(decorate),
     stats: library.stats(req.uid),
     settings: library.settings(req.uid),
   });
@@ -356,7 +366,7 @@ app.get(
 );
 
 app.get('/api/art/:id', (req, res) => {
-  const song = library.get(req.uid, req.params.id);
+  const song = songFor(req);
   if (!song) return res.status(404).end();
   const file = jobs.artPath(song);
   if (!file) return res.status(404).end();
@@ -370,14 +380,38 @@ function disposition(name, inline, ext) {
   return `${inline ? 'inline' : 'attachment'}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name)}`;
 }
 
+/*
+ * المقطع يُحدَّد بالكوكي، وإن جاء الطلب بلا كوكي (مدير تنزيل على الهاتف)
+ * يكفي التوقيع الموجود في الرابط لتنزيله.
+ */
+function songFor(req) {
+  const own = library.get(req.uid, req.params.id);
+  if (own) return own;
+  if (verify(req.params.id, req.query.k)) return library.find(req.params.id);
+  return null;
+}
+
 function safeName(song, ext) {
   const base = `${song.title} - ${song.artist}`.replace(/[\\/:*?"<>|\r\n]+/g, ' ').replace(/\s+/g, ' ').trim();
   return `${(base || 'qassha').slice(0, 80)}.${ext}`;
 }
 
+/* خطأ الملف نصّ عربي مقروء — لا JSON يُحفظ على الهاتف باسم «….mp4.json». */
+function fileGone(res) {
+  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+  res.setHeader('Cache-Control', 'private, no-store');
+  return res.status(410).send('انتهت صلاحية هذا الملف على الخادم — أعد تجهيز المقطع من التطبيق ثم نزّله.');
+}
+
+function notMine(res) {
+  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+  res.setHeader('Cache-Control', 'private, no-store');
+  return res.status(404).send('هذا الرابط لا يخصّك أو لم يعد موجودًا — افتح التطبيق ونزّل المقطع من جديد.');
+}
+
 function sendMedia(req, res, song, inline) {
   const file = jobs.mediaPath(song);
-  if (!file) return res.status(410).json({ error: 'ملف المقطع غير موجود على الخادم' });
+  if (!file) return fileGone(res);
   const stat = fs.statSync(file);
   const name = safeName(song, song.ext);
 
@@ -389,9 +423,13 @@ function sendMedia(req, res, song, inline) {
   const streamOut = (options, complete) => {
     // بعد اكتمال التنزيل يُحذف الملف من الخادم نهائيًا.
     if (!inline && complete) {
+      // حذف مؤجل دقيقتين: يعطي فرصة لإعادة المحاولة إن انقطع التنزيل أو نُقر زرّان.
       res.on('finish', () => {
-        jobs.removeSongFile(song);
-        library.markExpired(req.uid, song.id);
+        const timer = setTimeout(() => {
+          jobs.removeSongFile(song);
+          library.markExpired(req.uid, song.id);
+        }, 120_000);
+        timer.unref?.();
       });
     }
     const stream = fs.createReadStream(file, options);
@@ -426,7 +464,7 @@ function sendMedia(req, res, song, inline) {
 
 // فحص سريع قبل التنزيل: يؤكد وجود الملف دون حذفه.
 app.head('/api/file/:id', (req, res) => {
-  const song = library.get(req.uid, req.params.id);
+  const song = songFor(req);
   if (!song) return res.status(404).end();
   const file = jobs.mediaPath(song);
   if (!file) return res.status(410).end();
@@ -438,14 +476,14 @@ app.head('/api/file/:id', (req, res) => {
 });
 
 app.get('/api/stream/:id', (req, res) => {
-  const song = library.get(req.uid, req.params.id);
-  if (!song) return res.status(404).json({ error: 'المقطع غير موجود' });
+  const song = songFor(req);
+  if (!song) return notMine(res);
   sendMedia(req, res, song, true);
 });
 
 app.get('/api/file/:id', (req, res) => {
-  const song = library.get(req.uid, req.params.id);
-  if (!song) return res.status(404).json({ error: 'المقطع غير موجود' });
+  const song = songFor(req);
+  if (!song) return notMine(res);
   sendMedia(req, res, song, false);
 });
 

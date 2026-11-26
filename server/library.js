@@ -72,6 +72,14 @@ export function allSongs() {
   return out;
 }
 
+export function find(id) {
+  for (const entry of Object.values(data.users)) {
+    const hit = entry.songs.find((song) => song.id === id);
+    if (hit) return hit;
+  }
+  return null;
+}
+
 export function get(uid, id) {
   const entry = bucket(uid);
   if (!entry) return null;

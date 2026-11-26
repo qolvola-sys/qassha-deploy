@@ -7,6 +7,7 @@ import { paths, limits, mediaTtlMinutes } from './config.js';
 import { FFMPEG, YTDLP } from './bin.js';
 import { buildDownloadArgs, friendlyError, isYoutubeUrl, QUALITY_KEYS, youtubeId, proxiedThumb } from './ytdlp.js';
 import * as library from './library.js';
+import { sign } from './links.js';
 
 const jobs = new Map();
 const queue = [];
@@ -58,9 +59,17 @@ export function publicJob(job) {
     queuePosition: queuePosition(job),
     songId: job.song?.id || null,
     song: job.song || null,
-    streamUrl: job.song && !job.song.expired ? `/api/stream/${job.song.id}` : null,
-    downloadUrl: job.song && !job.song.expired ? `/api/file/${job.song.id}` : null,
+    streamUrl: job.song && !job.song.expired ? streamUrl(job.song.id) : null,
+    downloadUrl: job.song && !job.song.expired ? downloadUrl(job.song.id) : null,
   };
+}
+
+export function downloadUrl(id) {
+  return `/api/file/${id}?k=${sign(id)}`;
+}
+
+export function streamUrl(id) {
+  return `/api/stream/${id}?k=${sign(id)}`;
 }
 
 function owned(uid) {
@@ -490,7 +499,7 @@ async function saveThumbnail(job) {
     if (buffer.length > 3_000_000) return null;
     const ext = /webp/.test(res.headers.get('content-type') || '') ? 'webp' : 'jpg';
     fs.writeFileSync(path.join(paths.media, `${job.id}.art.${ext}`), buffer);
-    return `/api/art/${job.id}`;
+    return `/api/art/${job.id}?k=${sign(job.id)}`;
   } catch {
     return null;
   }

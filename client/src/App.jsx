@@ -273,7 +273,8 @@ export default function App() {
       return;
     }
 
-    const href = `/api/file/${song.id}`;
+    // الرابط الموقّع يعمل حتى لو فتحه المتصفح/مدير التنزيل بلا كوكي.
+    const href = song.downloadUrl || `/api/file/${song.id}`;
     const name = deviceFileName(song);
     let size = 0;
     let mime = song.mime || '';

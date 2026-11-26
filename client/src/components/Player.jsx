@@ -22,7 +22,7 @@ export default function Player({ song, onClose, onDownload, onShare, onToggleFav
         {isVideo ? (
           <video
             className="player-media"
-            src={`/api/stream/${song.id}`}
+                    src={song.streamUrl || `/api/stream/${song.id}`}
             poster={song.thumbnail || undefined}
             controls
             autoPlay
@@ -33,7 +33,7 @@ export default function Player({ song, onClose, onDownload, onShare, onToggleFav
             <div className="player-art">
               {song.thumbnail ? <img src={song.thumbnail} alt="" /> : <Icon name="music" size={40} />}
             </div>
-            <audio src={`/api/stream/${song.id}`} controls autoPlay />
+            <audio src={song.streamUrl || `/api/stream/${song.id}`} controls autoPlay />
           </div>
         )}
 
