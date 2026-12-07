@@ -5,7 +5,7 @@ import express from 'express';
 import compression from 'compression';
 import { appInfo, limits, paths, port } from './config.js';
 import { FFMPEG, YTDLP } from './bin.js';
-import { isYoutubeUrl, probe, proxiedThumb, search } from './ytdlp.js';
+import { isYoutubeUrl, probe, proxiedThumb, search, ytdlpInfo } from './ytdlp.js';
 import * as jobs from './jobs.js';
 import * as library from './library.js';
 import { verify } from './links.js';
@@ -163,6 +163,7 @@ app.get('/api/health', (req, res) => {
     uptime: Math.round(process.uptime()),
     active: jobs.activeCount(),
     tools: { ytdlp: Boolean(YTDLP), ffmpeg: Boolean(FFMPEG) },
+    youtube: ytdlpInfo(),
   });
 });
 

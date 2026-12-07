@@ -8,3 +8,7 @@ data/
 deploy/oracle/qassha_ed25519
 deploy/oracle/.Caddyfile
 deploy/oracle/.health.json
+
+# أدوات محلية لا تُرفع مع الكود
+bin/cloudflared*
+deploy/pc/url.txt

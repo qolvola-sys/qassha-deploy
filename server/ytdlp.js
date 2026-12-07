@@ -1,13 +1,76 @@
 import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
 import { FFMPEG_DIR, YTDLP } from './bin.js';
-import { limits } from './config.js';
+import { limits, paths } from './config.js';
 
 const BASE = ['--no-warnings', '--ignore-config', '--socket-timeout', '20'];
 
-if (process.env.YTDLP_COOKIES) BASE.push('--cookies', process.env.YTDLP_COOKIES);
-if (process.env.YTDLP_EXTRACTOR_ARGS) BASE.push('--extractor-args', process.env.YTDLP_EXTRACTOR_ARGS);
-if (process.env.YTDLP_PROXY) BASE.push('--proxy', process.env.YTDLP_PROXY);
+/*
+ * عملاء يوتيوب: كل عميل يمر بفحص مختلف، ويوتيوب يحجب عميلًا ويترك آخر.
+ * فرض عميل واحد (كما كان) يعني أن أول تحديث من يوتيوب يوقف الموقع كله،
+ * لذلك نجرّب سلسلة عملاء ونحتفظ بأول عميل ينجح.
+ */
+const DEFAULT_CLIENTS = ['default', 'tv', 'ios', 'android_vr', 'mweb'];
 
+let activeClient = null;
+
+function baseArgs(client) {
+  const args = [...BASE];
+  const cookies = cookiesFile();
+  if (cookies) args.push('--cookies', cookies);
+  if (extractorOverride()) args.push('--extractor-args', extractorOverride());
+  else if (client && client !== 'default') args.push('--extractor-args', `youtube:player_client=${client}`);
+  if (process.env.YTDLP_PROXY) args.push('--proxy', process.env.YTDLP_PROXY);
+  return args;
+}
+
+const extractorOverride = () => String(process.env.YTDLP_EXTRACTOR_ARGS || '').trim();
+
+export function clientChain() {
+  const raw = String(process.env.YTDLP_CLIENTS || '').trim();
+  const list = raw ? raw.split(/[,\s]+/).filter(Boolean) : [];
+  return list.length ? list : [...DEFAULT_CLIENTS];
+}
+
+export function noteClient(client) {
+  if (client && client !== activeClient) {
+    activeClient = client;
+    console.log(`[ytdlp] client → ${client}`);
+  }
+}
+
+/* العميل الناجح أولًا، ثم بقية السلسلة كخطة بديلة. */
+export function downloadClients(count = 2) {
+  const chain = clientChain();
+  const first = activeClient && chain.includes(activeClient) ? activeClient : chain[0];
+  const order = [first, ...chain.filter((client) => client !== first)];
+  return order.slice(0, Math.max(1, count));
+}
+
+/*
+ * الكوكيز: مسار صريح من البيئة، أو ملف cookies.txt داخل مجلد البيانات.
+ * يُقرأ عند كل طلب حتى يكفي رفع الملف لتحديثه بلا إعادة تشغيل.
+ */
+export function cookiesFile() {
+  const explicit = String(process.env.YTDLP_COOKIES || '').trim();
+  if (explicit) return explicit;
+  const fallback = path.join(paths.data, 'cookies.txt');
+  try {
+    if (fs.statSync(fallback).size > 0) return fallback;
+  } catch {}
+  return '';
+}
+
+export function ytdlpInfo() {
+  return {
+    cookies: Boolean(cookiesFile()),
+    proxy: Boolean(process.env.YTDLP_PROXY),
+    extractorOverride: Boolean(extractorOverride()),
+    client: activeClient || clientChain()[0],
+    clients: clientChain(),
+  };
+}
 const HOSTS = new Set([
   'youtube.com',
   'www.youtube.com',
@@ -79,6 +142,13 @@ export function friendlyError(raw) {
   return text.slice(0, 220);
 }
 
+const RETRYABLE =
+  /sign in to confirm|not a bot|confirm you.{0,3}re not a bot|requires authentication|cookies|nsig|unable to extract|player response|requested format is not available|http error 4\d\d|playability|no video formats|no formats found|unavailable/i;
+
+export function isBlockingError(text) {
+  return RETRYABLE.test(String(text || ''));
+}
+
 export function run(args, { timeout = 60000 } = {}) {
   return new Promise((resolve, reject) => {
     if (!YTDLP) {
@@ -115,9 +185,30 @@ export function run(args, { timeout = 60000 } = {}) {
       settled = true;
       clearTimeout(timer);
       if (code === 0) resolve(stdout);
-      else reject(new Error(friendlyError(stripError(stderr))));
+      else reject(new Error(stripError(stderr)));
     });
   });
+}
+
+/*
+ * تشغيل أمر يوتيوب مع تدوير العملاء: إذا حجب العميل الحالي ننتقل إلى التالي
+ * بدل إبلاغ المستخدم بالفشل. الخطأ غير المتعلق بالحجب يُعاد فورًا.
+ */
+export async function runYouTube(makeArgs, options = {}) {
+  const order = downloadClients(clientChain().length);
+  let last = '';
+  for (const client of order) {
+    try {
+      const out = await run(makeArgs(client), options);
+      noteClient(client);
+      return out;
+    } catch (error) {
+      last = error?.message || String(error);
+      if (!isBlockingError(last)) throw new Error(friendlyError(last));
+      console.warn(`[ytdlp] client ${client} blocked: ${last.slice(0, 120)}`);
+    }
+  }
+  throw new Error(friendlyError(last));
 }
 
 function memoize(ttl, max) {
@@ -150,9 +241,10 @@ export function search(query, limit) {
   const normalized = String(query).trim();
   const count = Math.min(Math.max(Number(limit) || 18, 1), 40);
   return searchCache(`${normalized}|${count}`, async () => {
-    const out = await run([...BASE, '--flat-playlist', '--dump-single-json', `ytsearch${count}:${normalized}`], {
-      timeout: 45000,
-    });
+    const out = await runYouTube(
+      (client) => [...baseArgs(client), '--flat-playlist', '--dump-single-json', `ytsearch${count}:${normalized}`],
+      { timeout: 45000 },
+    );
     const data = JSON.parse(out);
     const items = (data.entries || [])
       .filter((entry) => entry && entry.id)
@@ -182,7 +274,9 @@ export function probe(url) {
   if (!isYoutubeUrl(url)) throw new Error('روابط YouTube فقط');
   const id = youtubeId(url);
   return probeCache(String(url), async () => {
-    const out = await run([...BASE, '--no-playlist', '-J', String(url)], { timeout: 60000 });
+    const out = await runYouTube((client) => [...baseArgs(client), '--no-playlist', '-J', String(url)], {
+      timeout: 60000,
+    });
     const data = JSON.parse(out);
     if (data._type === 'playlist' && data.entries?.length === 1) Object.assign(data, data.entries[0]);
     const formats = Array.isArray(data.formats) ? data.formats : [];
@@ -245,9 +339,10 @@ export function liveSelector(quality) {
 
 export async function liveUrls(url, quality) {
   if (!isYoutubeUrl(url)) throw new Error('روابط YouTube فقط');
-  const out = await run([...BASE, '--no-playlist', '-g', '-f', liveSelector(quality), String(url)], {
-    timeout: 60000,
-  });
+  const out = await runYouTube(
+    (client) => [...baseArgs(client), '--no-playlist', '-g', '-f', liveSelector(quality), String(url)],
+    { timeout: 60000 },
+  );
   const urls = String(out)
     .split(/\r?\n/)
     .map((line) => line.trim())
@@ -258,9 +353,9 @@ export async function liveUrls(url, quality) {
   return { video: urls[0], audio: urls[1] };
 }
 
-export function buildDownloadArgs(job, template) {
+export function buildDownloadArgs(job, template, client = null) {
   const args = [
-    ...BASE,
+    ...baseArgs(client),
     '--no-playlist',
     '--newline',
     '--no-mtime',

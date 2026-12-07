@@ -5,7 +5,18 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { paths, limits, mediaTtlMinutes } from './config.js';
 import { FFMPEG, YTDLP } from './bin.js';
-import { buildDownloadArgs, friendlyError, isYoutubeUrl, liveUrls, QUALITY_KEYS, youtubeId, proxiedThumb } from './ytdlp.js';
+import {
+  buildDownloadArgs,
+  downloadClients,
+  friendlyError,
+  isBlockingError,
+  isYoutubeUrl,
+  liveUrls,
+  noteClient,
+  QUALITY_KEYS,
+  youtubeId,
+  proxiedThumb,
+} from './ytdlp.js';
 import * as library from './library.js';
 import { sign } from './links.js';
 
@@ -287,82 +298,104 @@ async function start(job) {
   }
 
   const template = path.join(job.dir, `output.%(ext)s`);
-  const args = buildDownloadArgs(job, template);
+  // عميل يوتيوب قد يُحجب بينما يعمل غيره، فنحاول بعميلين قبل إعلان الفشل.
+  const clients = downloadClients(2);
+  let attempt = 0;
 
-  const child = spawn(YTDLP, args, { windowsHide: true });
-  job.child = child;
+  const launch = () => {
+    const client = clients[attempt];
+    const args = buildDownloadArgs(job, template, client);
 
-  let stderr = '';
-  let settled = false;
+    const child = spawn(YTDLP, args, { windowsHide: true });
+    job.child = child;
 
-  const timer = setTimeout(() => {
-    if (settled) return;
-    settled = true;
-    job.state = 'error';
-    job.error = 'انتهت مهلة التنزيل — جرّب مقطعًا أقصر أو جودة أقل';
-    kill(job);
-    cleanup(job);
-    finish();
-  }, limits.jobTimeoutMs);
+    let stderr = '';
+    let settled = false;
 
-  child.stdout.on('data', (chunk) => consume(job, chunk.toString()));
-  child.stderr.on('data', (chunk) => {
-    stderr = (stderr + chunk.toString()).slice(-6000);
-    if (/\[(Merger|ExtractAudio|FixupM3u8|VideoConvertor)/i.test(chunk.toString())) {
-      job.state = 'processing';
-      job.stage = 'merging';
-      job.progress = Math.max(job.progress, 99.6);
-    }
-  });
-
-  child.on('error', (error) => {
-    if (settled) return;
-    settled = true;
-    clearTimeout(timer);
-    job.state = 'error';
-    job.error = friendlyError(error.message);
-    cleanup(job);
-    finish();
-  });
-
-  child.on('close', async (code) => {
-    if (settled) return;
-    settled = true;
-    clearTimeout(timer);
-    job.child = null;
-
-    if (job.state === 'canceled') {
-      cleanup(job);
-      finish();
-      return;
-    }
-    if (code !== 0) {
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
       job.state = 'error';
-      job.error = friendlyError(stderr);
-      job.finishedAt = Date.now();
+      job.error = 'انتهت مهلة التنزيل — جرّب مقطعًا أقصر أو جودة أقل';
+      kill(job);
       cleanup(job);
-      console.error(`[jobs] failed ${job.id.slice(0, 8)}: ${job.error}`);
       finish();
-      return;
-    }
+    }, limits.jobTimeoutMs);
 
-    try {
-      await finalize(job);
-      job.state = 'done';
-      job.stage = 'finished';
-      job.progress = 100;
-      job.speed = null;
-      job.eta = null;
-      job.finishedAt = Date.now();
-      console.log(`[jobs] done ${job.id.slice(0, 8)} ${Math.round((job.size || 0) / 1048576)}MB`);
-    } catch (error) {
+    child.stdout.on('data', (chunk) => consume(job, chunk.toString()));
+    child.stderr.on('data', (chunk) => {
+      stderr = (stderr + chunk.toString()).slice(-6000);
+      if (/\[(Merger|ExtractAudio|FixupM3u8|VideoConvertor)/i.test(chunk.toString())) {
+        job.state = 'processing';
+        job.stage = 'merging';
+        job.progress = Math.max(job.progress, 99.6);
+      }
+    });
+
+    child.on('error', (error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
       job.state = 'error';
-      job.error = error.message || 'تعذّر تجهيز الملف';
+      job.error = friendlyError(error.message);
       cleanup(job);
-    } finally {
       finish();
-    }
-  });
+    });
+
+    child.on('close', async (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      job.child = null;
+
+      if (job.state === 'canceled') {
+        cleanup(job);
+        finish();
+        return;
+      }
+
+      if (code !== 0) {
+        const canRetry = attempt + 1 < clients.length && isBlockingError(stderr) && job.state !== 'canceled';
+        if (canRetry) {
+          attempt += 1;
+          job.stage = 'downloading';
+          job.progress = 0.5;
+          job.state = 'downloading';
+          console.warn(`[jobs] retry ${job.id.slice(0, 8)} with client ${clients[attempt]}`);
+          launch();
+          return;
+        }
+        job.state = 'error';
+        job.error = friendlyError(stderr);
+        job.finishedAt = Date.now();
+        cleanup(job);
+        console.error(`[jobs] failed ${job.id.slice(0, 8)}: ${job.error}`);
+        finish();
+        return;
+      }
+
+      noteClient(client);
+
+      try {
+        await finalize(job);
+        job.state = 'done';
+        job.stage = 'finished';
+        job.progress = 100;
+        job.speed = null;
+        job.eta = null;
+        job.finishedAt = Date.now();
+        console.log(`[jobs] done ${job.id.slice(0, 8)} ${Math.round((job.size || 0) / 1048576)}MB`);
+      } catch (error) {
+        job.state = 'error';
+        job.error = error.message || 'تعذّر تجهيز الملف';
+        cleanup(job);
+      } finally {
+        finish();
+      }
+    });
+  };
+
+  launch();
 }
 
 /*
