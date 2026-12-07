@@ -13,8 +13,11 @@ const STATE_LABELS = {
 const STAGE_LABELS = {
   queued: 'بانتظار الدور',
   downloading: 'جارٍ التنزيل',
+  preparing: 'يقرأ البث',
+  recording: 'يسجّل البث المباشر',
   merging: 'دمج الصوت والصورة',
   converting: 'تحويل الصيغة',
+  finalizing: 'تجهيز الملف',
   finished: 'اكتمل',
   canceled: 'أُلغي',
 };

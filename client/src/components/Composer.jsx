@@ -12,6 +12,7 @@ import {
 } from '../lib/format.js';
 
 const QUICK_STEPS = [15, 30, 60, 120, 300];
+const LIVE_STEPS = [30, 60, 180, 300, 600];
 
 export default function Composer({ item, mode = 'trim', limits, defaultQuality, onClose, onStarted, notify }) {
   const fallbackDuration = Number(item.duration) || 0;
@@ -20,6 +21,7 @@ export default function Composer({ item, mode = 'trim', limits, defaultQuality, 
   const [loadError, setLoadError] = useState(null);
   const [quality, setQuality] = useState(defaultQuality || 'audio');
   const [trimming, setTrimming] = useState(mode === 'trim');
+  const [liveSeconds, setLiveSeconds] = useState(60);
   const [start, setStart] = useState(0);
   const [end, setEnd] = useState(Math.min(fallbackDuration || 60, fallbackDuration || 60) || 60);
   const [busy, setBusy] = useState(false);
@@ -32,6 +34,8 @@ export default function Composer({ item, mode = 'trim', limits, defaultQuality, 
   const artist = probe?.artist || item.artist || 'YouTube';
   const thumbnail = probe?.thumbnail || item.thumbnail || '';
   const isLive = Boolean(probe?.isLive);
+  const maxLiveSeconds = Number(limits?.maxLiveSeconds) || 600;
+  const liveOptions = LIVE_STEPS.filter((step) => step <= maxLiveSeconds);
 
   useEffect(() => {
     let alive = true;
@@ -45,7 +49,8 @@ export default function Composer({ item, mode = 'trim', limits, defaultQuality, 
           setStart(0);
           setEnd(mode === 'trim' ? Math.min(total, 60) : total);
         }
-        if (data.isLive) setLoadError('البث المباشر غير مدعوم');
+        // البث المباشر يُسجَّل من اللحظة الحالية، فلا معنى لقصّ زمني عليه.
+        if (data.isLive) setTrimming(false);
       } catch (err) {
         if (alive) setLoadError(err.message);
       } finally {
@@ -63,7 +68,10 @@ export default function Composer({ item, mode = 'trim', limits, defaultQuality, 
   }, [trimming, duration]);
 
   const clipSeconds = Math.max(0, end - start);
-  const estimated = useMemo(() => estimateBytes(quality, trimming ? clipSeconds : duration), [quality, trimming, clipSeconds, duration]);
+  const estimated = useMemo(
+    () => estimateBytes(quality, isLive ? liveSeconds : trimming ? clipSeconds : duration),
+    [quality, isLive, liveSeconds, trimming, clipSeconds, duration],
+  );
 
   const qualities = useMemo(() => {
     const heights = probe?.heights || [];
@@ -76,8 +84,14 @@ export default function Composer({ item, mode = 'trim', limits, defaultQuality, 
   }, [probe]);
 
   const validation = useMemo(() => {
-    if (loadError && loadError !== 'البث المباشر غير مدعوم') return loadError;
-    if (isLive) return 'البث المباشر غير مدعوم';
+    if (loadError) return loadError;
+    if (isLive) {
+      if (liveSeconds < 10) return 'اختر مدة تسجيل لا تقل عن ١٠ ثوانٍ';
+      if (liveSeconds > maxLiveSeconds) return `أقصى مدة للتسجيل ${Math.round(maxLiveSeconds / 60)} دقيقة`;
+      if (limits?.maxFileMb && estimated > limits.maxFileMb * 1024 * 1024)
+        return 'التسجيل أكبر من حد التخزين — اختر مدة أقصر أو جودة أقل';
+      return null;
+    }
     if (loading) return null;
     if (limits?.maxSourceSeconds && duration > limits.maxSourceSeconds) return 'مدة المصدر أكبر من الحد المسموح على هذا الخادم';
     if (trimming && clipSeconds < 1) return 'اختر مدة لا تقل عن ثانية';
@@ -86,7 +100,7 @@ export default function Composer({ item, mode = 'trim', limits, defaultQuality, 
     if (limits?.maxFileMb && estimated > limits.maxFileMb * 1024 * 1024) return 'الحجم التقريبي أكبر من حد التخزين';
     if (!duration) return 'تعذّر تحديد مدة المقطع';
     return null;
-  }, [loadError, isLive, loading, limits, duration, trimming, clipSeconds, estimated]);
+  }, [loadError, isLive, liveSeconds, maxLiveSeconds, loading, limits, duration, trimming, clipSeconds, estimated]);
 
   const ratio = (value) => (duration > 0 ? clamp(value / duration, 0, 1) : 0);
 
@@ -125,9 +139,11 @@ export default function Composer({ item, mode = 'trim', limits, defaultQuality, 
         title,
         artist,
         thumbnail,
-        duration,
-        start: trimming ? Math.round(start) : null,
-        end: trimming ? Math.round(end) : null,
+        duration: isLive ? null : duration,
+        live: isLive,
+        liveSeconds: isLive ? liveSeconds : null,
+        start: !isLive && trimming ? Math.round(start) : null,
+        end: !isLive && trimming ? Math.round(end) : null,
       };
       const data = await api.createDownload(payload);
       onStarted(data.job);
@@ -148,10 +164,13 @@ export default function Composer({ item, mode = 'trim', limits, defaultQuality, 
         <header className="sheet-head">
           <div>
             <span className="eyebrow">
-              <Icon name="scissors" size={14} /> {trimming ? 'قص ذكي' : 'تنزيل كامل'}
+              <Icon name={isLive ? 'clock' : 'scissors'} size={14} />{' '}
+              {isLive ? 'بث مباشر' : trimming ? 'قص ذكي' : 'تنزيل كامل'}
             </span>
-            <h2 id="composer-title">{trimming ? 'خذ اللحظة التي تريدها' : 'نزّل المقطع كاملًا'}</h2>
-            <p>حدّد الوقت والجودة، والباقي علينا.</p>
+            <h2 id="composer-title">
+              {isLive ? 'سجّل من البث المباشر' : trimming ? 'خذ اللحظة التي تريدها' : 'نزّل المقطع كاملًا'}
+            </h2>
+            <p>{isLive ? 'نسجّل من اللحظة الحالية — اختر المدة والجودة.' : 'حدّد الوقت والجودة، والباقي علينا.'}</p>
           </div>
           <button type="button" className="icon-button" onClick={onClose} aria-label="إغلاق">
             <Icon name="close" size={20} />
@@ -164,11 +183,12 @@ export default function Composer({ item, mode = 'trim', limits, defaultQuality, 
             <h3 title={title}>{title}</h3>
             <p>
               {artist}
-              {duration ? ` · ${formatDuration(duration)}` : ''}
+              {isLive ? ' · بث مباشر الآن' : duration ? ` · ${formatDuration(duration)}` : ''}
             </p>
           </div>
         </div>
 
+        {!isLive && (
         <div className="mode-switch" role="tablist" aria-label="نوع العملية">
           <button
             type="button"
@@ -189,8 +209,31 @@ export default function Composer({ item, mode = 'trim', limits, defaultQuality, 
             <Icon name="download" size={15} /> المقطع كاملًا
           </button>
         </div>
+        )}
 
-        {trimming && (
+        {isLive && (
+          <div className="trim-section live-section">
+            <div className="notice">
+              <Icon name="clock" size={16} />
+              <span>التسجيل يبدأ من الآن ويسير بالزمن الحقيقي — اترك الصفحة مفتوحة حتى ينتهي.</span>
+            </div>
+            <span className="section-label">مدة التسجيل</span>
+            <div className="chips">
+              {liveOptions.map((step) => (
+                <button
+                  key={step}
+                  type="button"
+                  className={`chip ${liveSeconds === step ? 'is-active' : ''}`}
+                  onClick={() => setLiveSeconds(step)}
+                >
+                  {step < 60 ? `${step} ثانية` : `${step / 60} دقيقة`}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {trimming && !isLive && (
           <div className="trim-section">
             <div
               className="range"
@@ -294,7 +337,7 @@ export default function Composer({ item, mode = 'trim', limits, defaultQuality, 
           </div>
           <button type="button" className="btn primary wide" onClick={submit} disabled={busy || Boolean(validation) || loading}>
             {busy ? <Spinner size={17} /> : loading ? <Spinner size={17} /> : <Icon name="download" size={17} />}
-            {loading ? 'جارٍ قراءة بيانات المقطع' : trimming ? 'قص ونزّل' : 'ابدأ التنزيل'}
+            {loading ? 'جارٍ قراءة بيانات المقطع' : isLive ? 'سجّل الآن' : trimming ? 'قص ونزّل' : 'ابدأ التنزيل'}
           </button>
         </div>
 

@@ -234,6 +234,8 @@ app.post('/api/downloads/:id/retry', (req, res) => {
       artist: job.artist,
       thumbnail: job.thumbnail,
       duration: job.duration,
+      live: job.live,
+      liveSeconds: job.liveSeconds,
       start: job.trimStart,
       end: job.trimEnd,
     },
@@ -283,6 +285,7 @@ app.post(
     const song = library.get(req.uid, req.params.id);
     if (!song) return res.status(404).json({ error: 'المقطع غير موجود' });
     if (!song.url) return res.status(400).json({ error: 'لا يمكن إعادة تجهيز هذا المقطع — ابحث عنه من جديد' });
+    if (song.live) return res.status(400).json({ error: 'تسجيل البث المباشر لا يُعاد تجهيزه — سجّله من جديد' });
     library.remove(req.uid, song.id);
     const job = jobs.create(
       {
@@ -292,6 +295,7 @@ app.post(
         artist: song.artist,
         thumbnail: song.thumbnail,
         duration: song.sourceDuration || song.duration,
+        live: Boolean(song.live),
         start: song.trimStart,
         end: song.trimEnd,
       },

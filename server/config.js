@@ -31,11 +31,14 @@ export const limits = {
   retentionMinutes: mediaTtlMinutes,
   jobTimeoutMs: Number(process.env.JOB_TIMEOUT_MS) || 30 * 60 * 1000,
   downloadFragments: Math.max(1, Math.min(24, Number(process.env.DOWNLOAD_FRAGMENTS) || 10)),
+  // أقصى مدة يمكن تسجيلها من بث مباشر (ثوانٍ). التسجيل يسير بالزمن الحقيقي،
+  // فسقف منخفض يحمي الخادم المجاني من ملفات ضخمة ومهام لا تنتهي.
+  maxLiveSeconds: Math.max(30, Math.min(1800, Number(process.env.MAX_LIVE_SECONDS) || 600)),
 };
 
 export const appInfo = {
   name: 'qassha',
-  version: '1.3.3',
+  version: '1.4.0',
   authRequired: Boolean(process.env.APP_PASSWORD),
   retentionMinutes: mediaTtlMinutes,
 };

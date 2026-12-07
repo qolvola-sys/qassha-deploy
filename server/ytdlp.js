@@ -71,7 +71,9 @@ export function friendlyError(raw) {
   if (/Requested format is not available/i.test(text)) return 'الجودة المطلوبة غير متاحة لهذا المقطع — جرّب جودة أخرى';
   if (/members-only|join this channel/i.test(text)) return 'المقطع مخصص للأعضاء ولا يمكن تنزيله';
   if (/age-restricted|age restricted/i.test(text)) return 'المقطع مقيّد بالعمر ويحتاج تسجيل دخول';
-  if (/is live|live event will begin/i.test(text)) return 'البث المباشر غير مدعوم';
+  if (/live stream recording is not available|live event will begin|premieres in|is_upcoming/i.test(text)) {
+    return 'هذا البث لم يبدأ بعد أو انتهى تسجيله — انتظر بدء البث ثم أعد المحاولة';
+  }
   if (/timed? out|timeout|ETIMEDOUT/i.test(text)) return 'انتهت مهلة الاتصال بيوتيوب — أعد المحاولة';
   if (!text) return 'تعذّر إتمام التنزيل';
   return text.slice(0, 220);
@@ -228,6 +230,32 @@ function hms(totalSeconds) {
   const m = Math.floor((secs % 3600) / 60);
   const s = secs % 60;
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+/*
+ * البث المباشر لا يُنزَّل كملف جاهز: يُقرأ كقائمة HLS متجددة. لذلك نطلب من yt-dlp
+ * روابط المسارات (-g) ونسجّل منها بواسطة ffmpeg لمدة محددة وبسرعة النسخ بلا
+ * إعادة ترميز. نُبقي avc1 أولًا حتى يبقى الفيديو متوافقًا مع آيفون.
+ */
+export function liveSelector(quality) {
+  if (quality === 'audio') return 'ba/ba*/bestaudio/best';
+  const cap = quality === 'best' ? '' : `[height<=${Number(quality) || 720}]`;
+  return [`bv*${cap}[vcodec^=avc1]+ba`, `bv*${cap}+ba`, `b${cap}`, 'b'].join('/');
+}
+
+export async function liveUrls(url, quality) {
+  if (!isYoutubeUrl(url)) throw new Error('روابط YouTube فقط');
+  const out = await run([...BASE, '--no-playlist', '-g', '-f', liveSelector(quality), String(url)], {
+    timeout: 60000,
+  });
+  const urls = String(out)
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => /^https?:\/\//.test(line));
+  if (!urls.length) throw new Error('تعذّر قراءة البث المباشر — تأكد أن البث يعمل الآن');
+  if (quality === 'audio') return { video: null, audio: urls[0] };
+  if (urls.length === 1) return { video: urls[0], audio: null };
+  return { video: urls[0], audio: urls[1] };
 }
 
 export function buildDownloadArgs(job, template) {

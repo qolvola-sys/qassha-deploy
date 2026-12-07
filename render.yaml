@@ -21,3 +21,6 @@ services:
         value: 4
       - key: MAX_FILE_MB
         value: 150
+      # الخطة المجانية بمعالج ضعيف وقرص مؤقت محدود: سقف تسجيل البث 5 دقائق
+      - key: MAX_LIVE_SECONDS
+        value: 300

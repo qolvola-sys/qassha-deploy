@@ -910,6 +910,16 @@ html {
   color: var(--accent);
 }
 
+.chip.is-active {
+  border-color: var(--accent);
+  background: rgba(62, 230, 168, 0.14);
+  color: var(--accent);
+}
+
+.live-section .notice {
+  margin-bottom: 14px;
+}
+
 .quality-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));

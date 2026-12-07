@@ -5,7 +5,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { paths, limits, mediaTtlMinutes } from './config.js';
 import { FFMPEG, YTDLP } from './bin.js';
-import { buildDownloadArgs, friendlyError, isYoutubeUrl, QUALITY_KEYS, youtubeId, proxiedThumb } from './ytdlp.js';
+import { buildDownloadArgs, friendlyError, isYoutubeUrl, liveUrls, QUALITY_KEYS, youtubeId, proxiedThumb } from './ytdlp.js';
 import * as library from './library.js';
 import { sign } from './links.js';
 
@@ -57,7 +57,8 @@ export function publicJob(job) {
     createdAt: job.createdAt,
     finishedAt: job.finishedAt,
     queuePosition: queuePosition(job),
-    songId: job.song?.id || null,
+    live: Boolean(job.live),
+    liveSeconds: job.liveSeconds || null,
     song: job.song || null,
     streamUrl: job.song && !job.song.expired ? streamUrl(job.song.id) : null,
     downloadUrl: job.song && !job.song.expired ? downloadUrl(job.song.id) : null,
@@ -100,13 +101,18 @@ export function create(input, owner = '') {
   if (!QUALITY_KEYS.has(quality)) throw Object.assign(new Error('جودة غير معروفة'), { status: 400 });
 
   const duration = Number(input?.duration) || 0;
-  if (duration > limits.maxSourceSeconds) {
+  // البث المباشر ليس له مدة معروفة، ويُسجَّل بمدة يختارها المستخدم بدلًا منها.
+  const live = Boolean(input?.live);
+  const liveSeconds = live
+    ? Math.min(Math.max(Math.round(Number(input?.liveSeconds) || 60), 10), limits.maxLiveSeconds)
+    : null;
+  if (!live && duration > limits.maxSourceSeconds) {
     throw Object.assign(new Error('مدة المصدر أكبر من الحد المسموح على هذا الخادم'), { status: 400 });
   }
 
   let trimStart = null;
   let trimEnd = null;
-  if (input?.start != null && input?.end != null) {
+  if (!live && input?.start != null && input?.end != null) {
     trimStart = Math.max(0, Math.round(Number(input.start)));
     trimEnd = Math.round(Number(input.end));
     if (!Number.isFinite(trimStart) || !Number.isFinite(trimEnd) || trimEnd <= trimStart) {
@@ -139,6 +145,8 @@ export function create(input, owner = '') {
     artist: String(input?.artist || 'YouTube').slice(0, 120),
     thumbnail: String(input?.thumbnail || (videoId ? proxiedThumb(videoId) : '')),
     duration: Math.round(duration) || null,
+    live,
+    liveSeconds,
     trimStart,
     trimEnd,
     state: 'queued',
@@ -272,6 +280,12 @@ async function start(job) {
   job.progress = 0.5;
 
   await fsp.mkdir(job.dir, { recursive: true });
+
+  if (job.live) {
+    recordLive(job);
+    return;
+  }
+
   const template = path.join(job.dir, `output.%(ext)s`);
   const args = buildDownloadArgs(job, template);
 
@@ -349,6 +363,137 @@ async function start(job) {
       finish();
     }
   });
+}
+
+/*
+ * تسجيل بث مباشر: البث ليس ملفًا جاهزًا بل قائمة HLS تتجدد. نأخذ روابط المسارات
+ * من yt-dlp ثم يسجّل ffmpeg المدة المطلوبة بنسخ المسارات كما هي (بلا إعادة ترميز)،
+ * أي بسرعة الزمن الحقيقي تقريبًا ويبقى الفيديو H.264 متوافقًا مع الهواتف.
+ */
+function recordArgs(job, video, audio, target) {
+  const audioOnly = job.kind === 'audio';
+  const source = audioOnly ? audio || video : video || audio;
+  if (!source) throw new Error('تعذّر قراءة البث المباشر — تأكد أن البث يعمل الآن');
+
+  const seconds = String(job.liveSeconds);
+  const args = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-progress', 'pipe:1', '-nostats'];
+  args.push('-t', seconds, '-i', source);
+  if (!audioOnly && video && audio) args.push('-t', seconds, '-i', audio);
+  if (audioOnly) {
+    args.push('-vn', '-c', 'copy', '-movflags', '+faststart', target);
+  } else {
+    args.push('-map', '0:v:0');
+    args.push('-map', video && audio ? '1:a:0' : '0:a:0?');
+    args.push('-c', 'copy', '-movflags', '+faststart', target);
+  }
+  return args;
+}
+
+function spawnRecord(job, args, target) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(FFMPEG, args, { windowsHide: true });
+    job.child = child;
+    let stderr = '';
+    let settled = false;
+
+    // التسجيل يسير بالزمن الحقيقي، فالتقدم = الزمن المنقضي من المدة المختارة.
+    const startedAt = Date.now();
+    const ticker = setInterval(() => {
+      if (!job.liveSeconds) return;
+      const elapsed = (Date.now() - startedAt) / 1000;
+      job.progress = Math.max(1, Math.min(99, (elapsed / job.liveSeconds) * 100));
+      const left = Math.max(0, job.liveSeconds - elapsed);
+      job.eta = `${String(Math.floor(left / 60)).padStart(2, '0')}:${String(Math.round(left % 60)).padStart(2, '0')}`;
+    }, 1000);
+
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      clearInterval(ticker);
+      job.state = 'error';
+      job.error = 'انتهت مهلة التسجيل — جرّب مدة أقصر';
+      kill(job);
+      reject(new Error(job.error));
+    }, (job.liveSeconds + 300) * 1000);
+
+    child.stdout.resume();
+    child.stderr.on('data', (chunk) => {
+      stderr = (stderr + chunk.toString()).slice(-4000);
+    });
+    child.on('error', (error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      clearInterval(ticker);
+      reject(error);
+    });
+    child.on('close', (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      clearInterval(ticker);
+      job.child = null;
+      if (code === 0) {
+        resolve(target);
+        return;
+      }
+      reject(new Error(stderr.trim().slice(0, 200) || `ffmpeg exited with ${code}`));
+    });
+  });
+}
+
+async function recordLive(job) {
+  try {
+    if (!FFMPEG) throw new Error('ffmpeg غير مثبّت على الخادم');
+    job.stage = 'preparing';
+    const { video, audio } = await liveUrls(job.url, job.quality);
+    if (job.state === 'canceled') {
+      cleanup(job);
+      finish();
+      return;
+    }
+
+    const target = path.join(job.dir, job.kind === 'audio' ? 'rec.m4a' : 'rec.mp4');
+    job.state = 'downloading';
+    job.stage = 'recording';
+    job.progress = 1;
+
+    await spawnRecord(job, recordArgs(job, video, audio, target), target);
+
+    if (job.state === 'canceled') {
+      cleanup(job);
+      finish();
+      return;
+    }
+    if (!fs.existsSync(target)) throw new Error('لم يُسجَّل أي جزء من البث — أعد المحاولة');
+
+    job.duration = job.liveSeconds;
+    job.state = 'processing';
+    job.stage = 'finalizing';
+    job.progress = 99.5;
+    job.speed = null;
+    job.eta = null;
+
+    await finalize(job);
+    job.state = 'done';
+    job.stage = 'finished';
+    job.progress = 100;
+    job.finishedAt = Date.now();
+    console.log(`[jobs] live done ${job.id.slice(0, 8)} ${Math.round((job.size || 0) / 1048576)}MB`);
+    finish();
+  } catch (error) {
+    if (job.state === 'canceled') {
+      cleanup(job);
+      finish();
+      return;
+    }
+    job.state = 'error';
+    job.error = error.message || 'تعذّر تسجيل البث المباشر';
+    job.finishedAt = Date.now();
+    cleanup(job);
+    console.error(`[jobs] live failed ${job.id.slice(0, 8)}: ${job.error}`);
+    finish();
+  }
 }
 
 function runFfmpeg(args, { timeout = 10 * 60 * 1000 } = {}) {
@@ -477,6 +622,10 @@ async function finalize(job) {
     }
   }
 
+  if (job.live && chosen.size > limits.maxFileMb * 1024 * 1024) {
+    throw new Error('حجم التسجيل أكبر من الحد المسموح — قلّل المدة أو الجودة');
+  }
+
   const target = path.join(paths.media, `${job.id}.${ext}`);
 
   await fsp.rename(chosen.full, target);
@@ -490,6 +639,7 @@ async function finalize(job) {
     thumbnail: job.thumbnail,
     kind: job.kind,
     quality: job.quality,
+    live: Boolean(job.live),
     size: chosen.size,
     duration: job.trimStart != null ? Math.round(job.trimEnd - job.trimStart) : job.duration || 0,
     sourceDuration: job.duration || null,
